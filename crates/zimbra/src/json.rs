@@ -97,6 +97,9 @@ pub(crate) fn checked_on(value: Option<&Value>) -> Option<bool> {
 /// id that isn't one could pass for a different id that is.
 pub(crate) fn own_id(value: Option<&Value>) -> Option<String> {
     let text = raw(value)?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
     let text = text.trim();
     (digits(text)).then(|| text.to_string())
 }
@@ -113,6 +116,9 @@ fn digits(text: &str) -> bool {
 /// a cleaned-up copy of an id that isn't one could pass for a different id that is.
 pub(crate) fn item_id(value: Option<&Value>) -> Option<String> {
     let text = raw(value)?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
     let text = text.trim();
     if digits(text) {
         return Some(text.to_string());
@@ -120,6 +126,14 @@ pub(crate) fn item_id(value: Option<&Value>) -> Option<String> {
     let (zid, rid) = text.split_once(':')?;
     (text.len() <= 96 && digits(rid) && !zid.is_empty() && zid.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
         .then(|| text.to_string())
+}
+
+/// Whether `value` is an id of another mailbox (`<account>:<id>`): a folder or item shared with
+/// the owner, where [`own_id`] is `None` for the same reason. The same shapes [`own_id`] accepts
+/// are read, on the value as sent.
+#[cfg(test)]
+pub(crate) fn foreign_id(value: Option<&Value>) -> bool {
+    item_id(value).is_some_and(|id| id.contains(':'))
 }
 
 /// A list Zimbra may write as one object when there is one.

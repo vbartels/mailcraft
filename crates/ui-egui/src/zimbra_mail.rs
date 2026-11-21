@@ -167,7 +167,7 @@ impl MailApp {
         }
         for _ in 0..8 {
             let Some(peek) = &self.zimbra_peek else { return };
-            let piece = match peek.pieces.try_recv() {
+            let mut piece = match peek.pieces.try_recv() {
                 Ok(piece) => piece,
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
@@ -184,6 +184,7 @@ impl MailApp {
             if peek.opening != self.session.openings() {
                 continue;
             }
+            piece.partial = true;
             if let Err(e) = apply_zimbra_mail(&mut self.session, piece) {
                 log::debug!("zimbra peek: {e}");
             }

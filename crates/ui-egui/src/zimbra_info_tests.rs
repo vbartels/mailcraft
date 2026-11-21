@@ -66,11 +66,44 @@ fn forgetting_the_trusted_device_takes_the_kept_token_and_the_sessions_sign_in()
 }
 
 #[test]
+fn a_peek_cannot_clear_an_incomplete_syncs_safety_guard() {
+    let (mut a, _, id) = app();
+    let account = a.session.mailbox.account(id).unwrap();
+    let base = mailcraft_model::sync::ZimbraMailResult {
+        account: id,
+        email: account.email.clone(),
+        url: account.zimbra.as_ref().unwrap().base().to_string(),
+        username: account.email.clone(),
+        ..Default::default()
+    };
+    let mut rejected = base.clone();
+    rejected.from = "stale".into();
+    rejected.partial = true;
+    assert!(mailcraft_engine::cmd::zimbra_mail::apply_zimbra_mail(&mut a.session, rejected).is_err());
+    let (send, pieces) = std::sync::mpsc::channel();
+    send.send(base.clone()).unwrap();
+    a.zimbra_peek = Some(crate::zimbra_mail::ZimbraPeek {
+        account: id,
+        opening: a.session.openings(),
+        pieces,
+        cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        session_back: Default::default(),
+    });
+    a.poll_zimbra_peek();
+    let mut finished = base;
+    finished.whole = true;
+    finished.token = "2".into();
+    finished.resume = Some(Vec::new());
+    mailcraft_engine::cmd::zimbra_mail::apply_zimbra_mail(&mut a.session, finished).unwrap();
+    assert!(a.session.mailbox.account(id).unwrap().zimbra.as_ref().unwrap().token.is_empty());
+}
+
+#[test]
 fn a_zimbra_accounts_secret_is_kept_under_its_address_and_its_server() {
     let (a, imap, id) = app();
     let zimbra = a.session.mailbox.account(id).unwrap().clone();
     let key = MailApp::secret_key("password", &zimbra);
-    assert_eq!(key, "password:ada@zimbra.example|zimbra=https://zimbra.example.org|user=");
+    assert_eq!(key, "password:ada@zimbra.example|zimbra-v2=https://zimbra.example.org|user=");
     let mut other = zimbra.clone();
     other.zimbra.as_mut().unwrap().url = "https://other.example.org".into();
     let mut renamed = zimbra.clone();

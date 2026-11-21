@@ -62,6 +62,7 @@ proptest! {
         let _ = auth::answer(&response);
         let _ = folders::answer(&response);
         let _ = items::answer(&response);
+        let _ = items::probe_answer(&response, "257");
         let _ = delta::answer(&response, false);
         let _ = delta::answer(&response, true);
         let _ = fetch::answer(&response);
@@ -107,10 +108,12 @@ fn only_a_full_mime_fetch_asks_for_a_larger_response() {
 #[test]
 fn oversized_message_text_does_not_wedge_a_sync_page() {
     for text in ["x".repeat(20 * 1024), "界".repeat(8 * 1024)] {
-        for field in ["mid", "address"] {
+        for field in ["mid", "address", "tn"] {
             let mut message = json!({"id": "257", "l": "2", "mid": "<kept@example.org>", "e": [{"t": "f", "a": "ada@example.org"}]});
             if field == "mid" {
                 message["mid"] = json!(format!("<{text}>"));
+            } else if field == "tn" {
+                message["tn"] = json!(format!("{text},Kept"));
             } else {
                 message["e"][0]["a"] = json!(text);
             }
@@ -127,6 +130,34 @@ fn oversized_message_text_does_not_wedge_a_sync_page() {
                 ..Default::default()
             };
             assert!(result.check().is_ok(), "{field} must not make a successfully read page unusable");
+        }
+    }
+}
+
+#[test]
+fn a_probe_accepts_only_the_one_message_it_requested() {
+    let message = json!({"id":"257","l":"2"});
+    for (messages, requested, accepted) in [
+        (json!([message.clone()]), "257", true),
+        (json!([message.clone()]), "258", false),
+        (json!([message.clone(), message]), "257", false),
+        (json!([]), "257", false),
+    ] {
+        let response = answer(200, &json!({"Body":{"GetMsgResponse":{"m":messages}}}));
+        let result = items::probe_answer(&response, requested);
+        if accepted {
+            assert_eq!(result.unwrap().unwrap().server.id, requested);
+        } else {
+            assert_eq!(result, Err(Error::Unreadable));
+        }
+    }
+    for code in ["mail.NO_SUCH_MSG", "mail.NO_SUCH_FOLDER"] {
+        let response = answer(500, &json!({"Body":{"Fault":{"Detail":{"Error":{"Code":code}}}}}));
+        let result = items::probe_answer(&response, "257");
+        if code == "mail.NO_SUCH_MSG" {
+            assert_eq!(result, Ok(None));
+        } else {
+            assert!(result.is_err());
         }
     }
 }
@@ -212,6 +243,25 @@ fn a_two_factor_account_and_odd_tokens_give_no_token() {
         // one the server sent: the page it comes with is refused, its token never kept.
         let odd = answer(200, &json!({"Body": {"SyncResponse": {"token": token}}}));
         assert_eq!(delta::answer(&odd, false), Err(Error::Unreadable), "{token:?}");
+    }
+}
+
+#[test]
+fn leading_and_trailing_controls_are_not_trimmed_into_valid_ids() {
+    for control in ['\n', '\r', '\t', '\0', '\u{b}', '\u{85}'] {
+        for id in ["257", "other:257"] {
+            for raw in [format!("{control}{id}"), format!("{id}{control}")] {
+                for value in [json!(raw), json!({"_content": raw}), json!([raw])] {
+                    assert!(crate::json::own_id(Some(&value)).is_none(), "{value:?}");
+                    assert!(crate::json::item_id(Some(&value)).is_none(), "{value:?}");
+                    assert!(!crate::json::foreign_id(Some(&value)), "{value:?}");
+                }
+                let changed = answer(200, &json!({"Body":{"SyncResponse":{"token":"5","m":[{"id":raw}]}}}));
+                assert_eq!(delta::answer(&changed, false), Err(Error::Unreadable), "{raw:?}");
+                let hit = answer(200, &json!({"Body":{"SearchResponse":{"m":[{"id":raw,"l":"2"}]}}}));
+                assert_eq!(items::answer(&hit), Err(Error::Unreadable), "{raw:?}");
+            }
+        }
     }
 }
 
